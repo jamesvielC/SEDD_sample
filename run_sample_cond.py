@@ -1,3 +1,11 @@
+"""
+run_sample_cond.py — Modified for s1K fine-tuning.
+
+Changes from original (marked with # <<<CHANGED>>>):
+  1. Added --seq_len argument (was hardcoded 1024)
+  2. Uses seq_len for suffix position and sampling shape
+"""
+
 import torch
 import argparse
 
@@ -12,6 +20,7 @@ def main():
     parser.add_argument("--dataset", default="wikitext103", type=str)
     parser.add_argument("--batch_size", type=int, default=1)
     parser.add_argument("--steps", type=int, default=1024)
+    parser.add_argument("--seq_len", type=int, default=4096)  # <<<CHANGED>>> was hardcoded 1024
     parser.add_argument("--prefix", type=str, default="Hi, my name is")
     parser.add_argument("--suffix", type=str, default=" and that's why I'm late.")
     args = parser.parse_args()
@@ -21,12 +30,8 @@ def main():
     prefix_ids = tokenizer(args.prefix).input_ids
     suffix_ids = tokenizer(args.suffix).input_ids
     input_ids = prefix_ids + suffix_ids
-    input_locs = list(range(len(prefix_ids))) + list(range(1024-len(suffix_ids), 1024))
-
-    # more generaly commands can be defined with something like below:
-    # input_ids = [0, 1, 512, 8080, 50256, 20000]
-    # input_locs = [5, 6, 19, 20, 1000, 10001]
-
+    # <<<CHANGED>>> Use args.seq_len instead of hardcoded 1024
+    input_locs = list(range(len(prefix_ids))) + list(range(args.seq_len - len(suffix_ids), args.seq_len))
 
     input_ids = torch.tensor(input_ids, device="cuda")[None].repeat(args.batch_size, 1)
 
@@ -39,7 +44,7 @@ def main():
     
 
     sampling_fn = sampling.get_pc_sampler(
-        graph, noise, (args.batch_size, 1024), 'analytic', args.steps, device=device, proj_fun=proj_fun
+        graph, noise, (args.batch_size, args.seq_len), 'analytic', args.steps, device=device, proj_fun=proj_fun  # <<<CHANGED>>>
     )
 
     samples = proj_fun(sampling_fn(model))

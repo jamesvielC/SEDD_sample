@@ -1,3 +1,11 @@
+"""
+run_train.py — Modified for s1K fine-tuning.
+
+Changes from original (marked with # <<<CHANGED>>>):
+  1. Line 13:  import data_s1k instead of data
+  2. Line 124: call data_s1k.get_dataloaders instead of data.get_dataloaders
+"""
+
 import datetime
 import os
 import os.path
@@ -10,7 +18,7 @@ import torch.distributed as dist
 from torch.nn.parallel import DistributedDataParallel as DDP
 import torch.nn.functional as F
 
-import data
+import data_s1k as data  # <<<CHANGED>>> was: import data
 import losses
 import sampling
 import graph_lib
@@ -22,14 +30,11 @@ from transformers import GPT2TokenizerFast, GPT2LMHeadModel
 
 
 torch.backends.cudnn.benchmark = True
-# torch.autograd.set_detect_anomaly(True)
 
 
 def setup(rank, world_size, port):
     os.environ["MASTER_ADDR"] = "localhost"
     os.environ["MASTER_PORT"] = str(port)
-
-    # initialize the process group
     dist.init_process_group(
         "nccl", rank=rank, world_size=world_size, timeout=datetime.timedelta(minutes=30)
     )
@@ -121,9 +126,8 @@ def _run(rank, world_size, cfg):
     tokenizer = GPT2TokenizerFast.from_pretrained('gpt2')
 
     # Build data iterators
+    # <<<CHANGED>>> This now calls data_s1k.get_dataloaders (via the import alias)
     train_ds, eval_ds = data.get_dataloaders(cfg)
-
-    # mprint(f"Length of datasets: {len(train_ds)}, {len(eval_ds)}")
 
     train_iter = iter(train_ds)
     eval_iter = iter(eval_ds)
@@ -145,11 +149,8 @@ def _run(rank, world_size, cfg):
     while state['step'] < num_train_steps + 1:
         step = state['step']
 
-
-        if cfg.data.train != "text8":
-            batch = next(train_iter)['input_ids'].to(device)
-        else:
-            batch = next(train_iter).to(device)
+        # <<<CHANGED>>> s1K always uses 'input_ids' key (not text8 format)
+        batch = next(train_iter)['input_ids'].to(device)
         loss = train_step_fn(state, batch)
 
         # flag to see if there was movement ie a full batch got computed
@@ -164,10 +165,7 @@ def _run(rank, world_size, cfg):
                 utils.save_checkpoint(checkpoint_meta_dir, state)
 
             if step % cfg.training.eval_freq == 0:
-                if cfg.data.valid != "text8":
-                    eval_batch = next(eval_iter)['input_ids'].to(device)
-                else:
-                    eval_batch = next(train_iter).to(device)
+                eval_batch = next(eval_iter)['input_ids'].to(device)
                 eval_loss = eval_step_fn(state, eval_batch)
 
                 dist.all_reduce(eval_loss)
@@ -200,7 +198,7 @@ def _run(rank, world_size, cfg):
                     with open(file_name, 'w') as file:
                         for sentence in sentences:
                             file.write(sentence + "\n")
-                            file.write("============================================================================================\n")
+                            file.write("=" * 92 + "\n")
 
                     if cfg.eval.perplexity:
                         with torch.no_grad():

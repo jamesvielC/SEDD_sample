@@ -117,7 +117,9 @@ def get_lambada_test_dataset():
 
 
 def get_dataset(name, mode, cache_dir=None, block_size=1024, num_proc=8):
-    if name == "wikitext103":
+    if name == "s1": #add s1 dataset for fine tuning
+        dataset = load_dataset("simplescaling/s1K-1.1", cache_dir=cache_dir)
+    elif name == "wikitext103":
         dataset = load_dataset("wikitext", name="wikitext-103-raw-v1", cache_dir=cache_dir)
     elif name == "wikitext2":
         dataset = load_dataset("wikitext", name="wikitext-2-raw-v1", cache_dir=cache_dir)
@@ -130,6 +132,31 @@ def get_dataset(name, mode, cache_dir=None, block_size=1024, num_proc=8):
 
     if name == "lambada":
         data = dataset
+    #cut the test set of s1 to 50 examples for evaluation    
+    elif name == "s1":
+        split_dataset = dataset["train"].train_test_split(test_size=50, seed=42)
+        data = split_dataset["train"] if mode == "train" else split_dataset["test"]
+
+        def augment_s1k_data(example):
+
+            new_text = []
+
+            for q,s,dt,gt in zip(
+                example.get("question", []), 
+                example.get("solution", []), 
+                example.get("deepseek_thinking_trajectory", []), 
+                example.get("gemini_thinking_trajectory", [])
+            ):
+                dt_str = dt if dt is not None else ""
+                gt_str = gt if gt is not None else ""
+
+                new_text.append(f"<|user|>\n{q}\n<|assistant|>\n<think>\n{dt_str}\n</think>\n{s}")
+                new_text.append(f"<|user|>\n{q}\n<|assistant|>\n<think>\n{gt_str}\n</think>\n{s}")
+            
+            return {"text": new_text}
+        
+        data = data.map(augment_s1k_data, batched=True, remove_columns=dataset["train"].column_names)
+
     else:
         data = dataset[mode]
 
@@ -181,7 +208,7 @@ def get_dataset(name, mode, cache_dir=None, block_size=1024, num_proc=8):
 
     def group_texts(examples):
         # Concatenate all texts.
-        concatenated_examples = {k: list(chain(*examples[k])) for k in examples.keys()}
+        """concatenated_examples = {k: list(chain(*examples[k])) for k in examples.keys()}
         total_length = len(concatenated_examples[list(examples.keys())[0]])
         # We drop the small remainder, and if the total_length < block_size  we exclude this batch and return an empty dict.
         # We could add padding if the model supported it instead of this drop, you can customize this part to your needs.
@@ -191,7 +218,36 @@ def get_dataset(name, mode, cache_dir=None, block_size=1024, num_proc=8):
             k: [t[i : i + block_size] for i in range(0, total_length, block_size)]
             for k, t in concatenated_examples.items()
         }
-        return result
+        return result"""
+        if name == "s1":
+            overlap = 256
+            step = block_size - overlap
+            result_input_ids = []
+
+            for input_ids in examples['input_ids']:
+                if len(input_ids) <= block_size:
+                    pad_len = block_size - len(input_ids)
+                    padded = input_ids + [EOS] * pad_len
+                    result_input_ids.append(padded)
+                else:
+                    for i in range(0, len(input_ids), step):
+                        chunk = input_ids[i:i + block_size]
+                        if len(chunk) == block_size:
+                            result_input_ids.append(chunk)
+                        else:
+                            pad_len = block_size - len(chunk)
+                            padded = chunk + [EOS] * pad_len
+                            result_input_ids.append(padded)
+            return {'input_ids': result_input_ids}
+        else:
+            concatenated_examples = {k: list(chain(*examples[k])) for k in examples.keys()}
+            total_length = len(concatenated_examples[list(examples.keys())[0]])
+            total_length = (total_length // block_size) * block_size
+            result = {
+                k: [t[i : i + block_size] for i in range(0, total_length, block_size)]
+                for k, t in concatenated_examples.items()
+            }
+            return result
 
     chunked_dataset = tokenized_dataset.map(group_texts, batched=True, num_proc=num_proc, load_from_cache_file=True)
     chunked_dataset = chunked_dataset.with_format('torch')

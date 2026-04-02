@@ -1,5 +1,7 @@
 """Training and evaluation"""
 
+#print("test if train.py is being run")
+
 import hydra
 import os
 import numpy as np
@@ -44,6 +46,12 @@ def main(cfg):
         mp.set_start_method("forkserver")
         mp.spawn(run_train.run_multiprocess, args=(ngpus, cfg, port), nprocs=ngpus, join=True)
     except Exception as e:
+
+        print("\n" + "=" * 50)
+        print("critical error!")
+        import traceback
+        traceback.print_exc()
+        print("=" * 50 + "\n")
         logger.critical(e, exc_info=True)
 
 
